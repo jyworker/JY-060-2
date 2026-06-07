@@ -11,6 +11,7 @@ import lombok.NoArgsConstructor;
 public class Players {
     private User a;
     private User b;
+    private String gameId;
     
     private Integer enemy_number = 15;
     

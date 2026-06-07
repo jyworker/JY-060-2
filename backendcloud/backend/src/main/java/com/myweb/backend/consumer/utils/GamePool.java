@@ -2,6 +2,8 @@ package com.myweb.backend.consumer.utils;
 
 import com.alibaba.fastjson.JSONObject;
 import com.myweb.backend.consumer.WebSocketServer;
+import com.myweb.backend.consumer.spectator.EventBus;
+import com.myweb.backend.consumer.spectator.GameEvent;
 import com.myweb.backend.pojo.User;
 
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public class GamePool extends Thread{
     private ReentrantLock lock = new ReentrantLock();
     private List<Players> gamePlayers = new ArrayList<>();
+    private final EventBus eventBus = EventBus.getInstance();
 
     private String status = "playing"; // playing , finishing
 
@@ -99,6 +102,11 @@ public class GamePool extends Thread{
             User b = players.getB();
             WebSocketServer.users.get(a.getId()).sendMessage(resp.toJSONString());
             WebSocketServer.users.get(b.getId()).sendMessage(resp.toJSONString());
+            
+            String gameId = players.getGameId();
+            if (gameId != null) {
+                eventBus.publish(gameId, GameEvent.EventType.RANDOM_PROPS.getValue(), resp.toJSONString());
+            }
         }
     }
     

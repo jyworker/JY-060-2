@@ -2,6 +2,9 @@ package com.myweb.backend.consumer;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.myweb.backend.consumer.spectator.EventBus;
+import com.myweb.backend.consumer.spectator.GameEvent;
+import com.myweb.backend.consumer.spectator.GameSessionManager;
 import com.myweb.backend.consumer.utils.Game;
 import com.myweb.backend.consumer.utils.GamePool;
 import com.myweb.backend.consumer.utils.JwtAuthentication;
@@ -58,6 +61,8 @@ public class WebSocketServer {
     private final static String removePlayerUrl = "http://127.0.0.1:4001/player/remove/";
 
     public final static GamePool gamePool = new GamePool();
+    private final static EventBus eventBus = EventBus.getInstance();
+    private final static GameSessionManager gameSessionManager = GameSessionManager.getInstance();
     
     
     
@@ -69,11 +74,14 @@ public class WebSocketServer {
         Game game = new Game(13, 25, 40, 20);
         game.create_water_wall_map();
         
+        String gameId = gameSessionManager.createGameSession(a, b);
+        
         Skin userASkin = skinMapper.selectById(a.getUsingSkinId());
         Skin userBSkin = skinMapper.selectById(b.getUsingSkinId());
         
         JSONObject respA = new JSONObject();
         respA.put("event", "success_matching");
+        respA.put("gameId", gameId);
         respA.put("left_or_right", "left");
         respA.put("opponent_userid", b.getId());
         respA.put("opponent_username", b.getUsername());
@@ -87,6 +95,7 @@ public class WebSocketServer {
 
         JSONObject respB = new JSONObject();
         respB.put("event", "success_matching");
+        respB.put("gameId", gameId);
         respB.put("left_or_right", "right");
         respB.put("opponent_userid", a.getId());
         respB.put("opponent_username", a.getUsername());
@@ -98,7 +107,16 @@ public class WebSocketServer {
         respB.put("opcooling", userASkin.getCooling());
         users.get(b.getId()).sendMessage(respB.toJSONString());
         
+        JSONObject gameStartEvent = new JSONObject();
+        gameStartEvent.put("playerA_id", a.getId());
+        gameStartEvent.put("playerA_username", a.getUsername());
+        gameStartEvent.put("playerB_id", b.getId());
+        gameStartEvent.put("playerB_username", b.getUsername());
+        gameStartEvent.put("map", game.getG());
+        eventBus.publish(gameId, GameEvent.EventType.GAME_START.getValue(), gameStartEvent.toJSONString());
+        
         Players players = new Players(a, b);
+        players.setGameId(gameId);
         
         if (Objects.equals(difficulty, "normal")) {
             players.setEnemy_number(20);
@@ -201,18 +219,11 @@ public class WebSocketServer {
         resp.put("skillDamage", data.getString("skillDamage"));
         resp.put("skillExtraSpeed", data.getString("skillExtraSpeed"));
         users.get(b.getId()).sendMessage(resp.toJSONString());
-    }
-
-    private void set_img(JSONObject data) {
-
-        JSONObject resp = new JSONObject();
-        User a = userMapper.selectById(Integer.parseInt(data.getString("userid")));
-        User b = userMapper.selectById(Integer.parseInt(data.getString("opponent_userid")));
-        resp.put("event", "set_img");
-        resp.put("opponent_userid", a.getId());
-        resp.put("direction", data.getString("direction"));
-        //System.out.println(data.toJSONString());
-        users.get(b.getId()).sendMessage(resp.toJSONString());
+        
+        String gameId = gameSessionManager.getGameIdForPlayer(a.getId());
+        if (gameId != null) {
+            eventBus.publish(gameId, GameEvent.EventType.SKILL_CAST.getValue(), resp.toJSONString());
+        }
     }
 
     private void set_x_y(JSONObject data) {
@@ -223,8 +234,12 @@ public class WebSocketServer {
         resp.put("opponent_userid", a.getId());
         resp.put("x", data.getString("x"));
         resp.put("y", data.getString("y"));
-        //System.out.println(data.toJSONString());
         users.get(b.getId()).sendMessage(resp.toJSONString());
+        
+        String gameId = gameSessionManager.getGameIdForPlayer(a.getId());
+        if (gameId != null) {
+            eventBus.publish(gameId, GameEvent.EventType.TANK_POSITION.getValue(), resp.toJSONString());
+        }
     }
 
     private void setDirection(JSONObject data) {
@@ -234,15 +249,40 @@ public class WebSocketServer {
         resp.put("event", "set_direction");
         resp.put("opponent_userid", a.getId());
         resp.put("direction", data.getString("direction"));
-        //System.out.println(data.toJSONString());
         users.get(b.getId()).sendMessage(resp.toJSONString());
+        
+        String gameId = gameSessionManager.getGameIdForPlayer(a.getId());
+        if (gameId != null) {
+            eventBus.publish(gameId, GameEvent.EventType.TANK_POSITION.getValue(), resp.toJSONString());
+        }
     }
+
+    private void set_img(JSONObject data) {
+        JSONObject resp = new JSONObject();
+        User a = userMapper.selectById(Integer.parseInt(data.getString("userid")));
+        User b = userMapper.selectById(Integer.parseInt(data.getString("opponent_userid")));
+        resp.put("event", "set_img");
+        resp.put("opponent_userid", a.getId());
+        resp.put("direction", data.getString("direction"));
+        users.get(b.getId()).sendMessage(resp.toJSONString());
+        
+        String gameId = gameSessionManager.getGameIdForPlayer(a.getId());
+        if (gameId != null) {
+            eventBus.publish(gameId, GameEvent.EventType.TANK_POSITION.getValue(), resp.toJSONString());
+        }
+    }
+
     private void sent_to_message(JSONObject data) {
         JSONObject resp = new JSONObject();
         User user = userMapper.selectById(Integer.parseInt(data.getString("opponent_userid")));
         resp.put("event", "send_to_message");
         resp.put("new_message", data.getString("new_message"));
         users.get(user.getId()).sendMessage(resp.toJSONString());
+        
+        String gameId = gameSessionManager.getGameIdForPlayer(user.getId());
+        if (gameId != null) {
+            eventBus.publish(gameId, GameEvent.EventType.PLAYER_MESSAGE.getValue(), resp.toJSONString());
+        }
     }
     
     private void set_enemy_direction(JSONObject data) {
@@ -254,6 +294,11 @@ public class WebSocketServer {
         resp.put("enemy_init_where", data.getString("enemy_init_where"));
         resp.put("direction", data.getString("direction"));
         users.get(a.getId()).sendMessage(resp.toJSONString());
+        
+        String gameId = gameSessionManager.getGameIdForPlayer(a.getId());
+        if (gameId != null) {
+            eventBus.publish(gameId, GameEvent.EventType.BOT_DIRECTION.getValue(), resp.toJSONString());
+        }
     } 
     
     public void sendMessage(String message) {
